@@ -46,5 +46,6 @@ void device_init();
 nv_sts_t device_settings_restore();
 nv_sts_t device_settings_save();
 nv_sts_t device_settings_default();
+status_t device_coverPositionWrite(uint8_t endpoint, uint16_t clusterId, const zclWriteRec_t *record, bool enable);
 
 #endif /* SRC_INCLUDE_APP_DEVICE_H_ */

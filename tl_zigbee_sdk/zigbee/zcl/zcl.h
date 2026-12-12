@@ -602,6 +602,13 @@ status_t zcl_registerCluster(u8 endpoint, u16 clusterId, u16 manuCode, u8 attrNu
 status_t zcl_sendCmd(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u8 cmd, u8 specific,
                      u8 direction, u8 disableDefaultRsp, u16 manuCode, u8 seqNo, u16 cmdPldLen, u8 *cmdPld);
 
+status_t zcl_sendCmdWithApsCounter(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u8 cmd, u8 specific,
+                                  u8 direction, u8 disableDefaultRsp, u16 manuCode, u8 seqNo,
+                                  u16 cmdPldLen, u8 *cmdPld, u8 *apsCounter);
+
+typedef status_t (*zcl_attrWriteHandler_t)(u8 endpoint, u16 clusterId, const zclWriteRec_t *record, bool enable);
+void zcl_registerAttrWriteHandler(zcl_attrWriteHandler_t handler);
+
 
 status_t zcl_sendInterPANCmd(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u8 cmd, u8 specific,
                              u8 direction, u8 disableDefaultRsp, u16 manuCode, u8 seqNo, u16 cmdPldLen, u8 *cmdPld);

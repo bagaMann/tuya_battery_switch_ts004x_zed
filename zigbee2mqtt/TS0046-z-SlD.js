@@ -8,8 +8,46 @@ const batteryReporting = {min: 3600, max: 14400, change: 0};
 
 const attrSwitchType = 0xf000;
 const attrDeviceModelNumber = 0xf002;
+const attrCoverPosition = 0xf003;
 const attrSceneId = 0xf000;
 const attrGroupId = 0xf001;
+const endpointNames = ["1", "2", "3", "4", "5", "6"];
+const switchTypes = {
+    toggle: 0,
+    momentary: 1,
+    multifunction: 2,
+    brightness_level: 3,
+    brightness_level_up: 4,
+    brightness_level_down: 5,
+    color_temperature: 6,
+    color_temperature_up: 7,
+    color_temperature_down: 8,
+    scene: 9,
+    cover: 10,
+    cover_open: 11,
+    cover_close: 12,
+    cover_stop: 13,
+    cover_position: 14,
+};
+
+function coverPositionAction() {
+    const actions = endpointNames.map((endpoint) => `cover_position_${endpoint}`);
+    return {
+        isModernExtend: true,
+        exposes: [exposes_1.presets.action(actions)],
+        fromZigbee: [{
+            cluster: "closuresWindowCovering",
+            type: ["commandGoToLiftPercentage"],
+            convert: (model, msg, publish, options, meta) => {
+                if (utils_1.hasAlreadyProcessedMessage(msg, model)) return;
+                const action = utils_1.postfixWithEndpointName("cover_position", msg, model, meta);
+                const payload = {action, action_position: 100 - msg.data.percentageliftvalue};
+                utils_1.addActionGroup(payload, msg, model);
+                return payload;
+            },
+        }],
+    };
+}
 
 function localActionExtend(args = {}) {
     const { localAction = ["hold", "single", "double", "triple", "quadruple", "quintuple", "release"], 
@@ -75,6 +113,12 @@ export default {
                         type: 0x30,
                         write: true,
                         max: 0xff,
+                    },
+                    coverPosition: {
+                        ID: attrCoverPosition,
+                        type: 0x20,
+                        write: true,
+                        max: 100,
                     },
                     customDeviceModelNumber: {
                         ID: attrDeviceModelNumber,
@@ -163,95 +207,27 @@ export default {
                 attribute: "switchActions",
                 description: "Actions switch",
             }),
-            m.enumLookup({
+            ...endpointNames.map((endpointName) => m.enumLookup({
                 name: "switch_type",
-                endpointName: "1",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
+                endpointName,
+                lookup: switchTypes,
                 cluster: "genOnOffSwitchCfg",
                 attribute: "customSwitchType",
                 description: "Switch type",
-            }),
-            m.enumLookup({
-                name: "switch_type",
-                endpointName: "2",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
+            })),
+            m.commandsWindowCovering({endpointNames, bind: false}),
+            coverPositionAction(),
+            m.numeric({
+                name: "cover_position",
+                endpointNames,
+                access: "ALL",
                 cluster: "genOnOffSwitchCfg",
-                attribute: "customSwitchType",
-                description: "Switch type",
-            }),
-            m.enumLookup({
-                name: "switch_type",
-                endpointName: "3",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
-                cluster: "genOnOffSwitchCfg",
-                attribute: "customSwitchType",
-                description: "Switch type",
-            }),
-            m.enumLookup({
-                name: "switch_type",
-                endpointName: "4",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
-                cluster: "genOnOffSwitchCfg",
-                attribute: "customSwitchType",
-                description: "Switch type",
-            }),
-            m.enumLookup({
-                name: "switch_type",
-                endpointName: "5",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
-                cluster: "genOnOffSwitchCfg",
-                attribute: "customSwitchType",
-                description: "Switch type",
-            }),
-            m.enumLookup({
-                name: "switch_type",
-                endpointName: "6",
-                lookup: {
-                    toggle: 0,
-                    momentary: 1,
-                    multifunction: 2,
-                    brightness_level_up: 3,
-                    brightness_level_down: 4,
-                    scene: 5,
-                },
-                cluster: "genOnOffSwitchCfg",
-                attribute: "customSwitchType",
-                description: "Switch type",
+                attribute: "coverPosition",
+                description: "Preset for cover_position mode (0% closed, 100% open)",
+                unit: "%",
+                valueMin: 0,
+                valueMax: 100,
+                valueStep: 1,
             }),
             m.commandsScenes({endpointNames: ["1", "2", "3", "4", "5", "6"]}),
             m.numeric({

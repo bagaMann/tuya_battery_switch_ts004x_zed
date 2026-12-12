@@ -57,6 +57,7 @@ const uint16_t app_ep1_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -80,6 +81,7 @@ const uint16_t app_ep2_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -103,6 +105,7 @@ const uint16_t app_ep3_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -126,6 +129,7 @@ const uint16_t app_ep4_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -149,6 +153,7 @@ const uint16_t app_ep5_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -172,6 +177,7 @@ const uint16_t app_ep6_outClusterList[] =
     ZCL_CLUSTER_GEN_ON_OFF,
     ZCL_CLUSTER_GEN_LEVEL_CONTROL,
     ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,
+    ZCL_CLUSTER_CLOSURES_WINDOW_COVERING,
 };
 
 /**
@@ -678,6 +684,7 @@ const zclAttrInfo_t onOffCfg1_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[0].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[0].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[0].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[0].coverPosition     },
     { ZCL_CUSTOM_ATTRID_DEVICE_MODEL,       ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[0].device_model       },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
@@ -690,6 +697,7 @@ const zclAttrInfo_t onOffCfg2_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[1].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[1].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[1].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[1].coverPosition     },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
 };
@@ -701,6 +709,7 @@ const zclAttrInfo_t onOffCfg3_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[2].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[2].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[2].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[2].coverPosition     },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
 };
@@ -712,6 +721,7 @@ const zclAttrInfo_t onOffCfg4_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[3].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[3].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[3].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[3].coverPosition     },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
 };
@@ -723,6 +733,7 @@ const zclAttrInfo_t onOffCfg5_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[4].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[4].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[4].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[4].coverPosition     },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
 };
@@ -734,6 +745,7 @@ const zclAttrInfo_t onOffCfg6_attrTbl[] =
     { ZCL_ATTRID_SWITCH_TYPE,               ZCL_ENUM8,    R,  (u8*)&g_zcl_onOffCfgAttrs[5].switchType         },
     { ZCL_ATTRID_SWITCH_ACTION,             ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[5].switchActions      },
     { ZCL_CUSTOM_ATTRID_SWITCH_TYPE,        ZCL_ENUM8,    RW, (u8*)&g_zcl_onOffCfgAttrs[5].custom_swtichType  },
+    { ZCL_CUSTOM_ATTRID_COVER_POSITION,    ZCL_UINT8,    RW, (u8*)&g_zcl_onOffCfgAttrs[5].coverPosition     },
 
     { ZCL_ATTRID_GLOBAL_CLUSTER_REVISION,   ZCL_UINT16,   R,  (u8*)&zcl_attr_global_clusterRevision           },
 };
@@ -981,6 +993,7 @@ const zcl_specClusterInfo_t g_appEp1ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT1_ATTR_NUM,      msInput1_attrTbl,   zcl_multistate_input_register,  app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL1_ATTR_NUM,        level1_attrTbl,     zcl_level_register,             app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL1_ATTR_NUM, lightColorCtrl1_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP1_CB_CLUSTER_NUM = (sizeof(g_appEp1ClusterList)/sizeof(g_appEp1ClusterList[0]));
@@ -993,6 +1006,7 @@ const zcl_specClusterInfo_t g_appEp2ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT2_ATTR_NUM,    msInput2_attrTbl,  zcl_multistate_input_register, app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL2_ATTR_NUM,      level2_attrTbl,    zcl_level_register,            app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL2_ATTR_NUM, lightColorCtrl2_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP2_CB_CLUSTER_NUM = (sizeof(g_appEp2ClusterList)/sizeof(g_appEp2ClusterList[0]));
@@ -1005,6 +1019,7 @@ const zcl_specClusterInfo_t g_appEp3ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT3_ATTR_NUM,    msInput3_attrTbl,  zcl_multistate_input_register, app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL3_ATTR_NUM,      level3_attrTbl,    zcl_level_register,            app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL3_ATTR_NUM, lightColorCtrl3_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP3_CB_CLUSTER_NUM = (sizeof(g_appEp3ClusterList)/sizeof(g_appEp3ClusterList[0]));
@@ -1017,6 +1032,7 @@ const zcl_specClusterInfo_t g_appEp4ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT4_ATTR_NUM,    msInput4_attrTbl,  zcl_multistate_input_register, app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL4_ATTR_NUM,      level4_attrTbl,    zcl_level_register,            app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL4_ATTR_NUM, lightColorCtrl4_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP4_CB_CLUSTER_NUM = (sizeof(g_appEp4ClusterList)/sizeof(g_appEp4ClusterList[0]));
@@ -1029,6 +1045,7 @@ const zcl_specClusterInfo_t g_appEp5ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT5_ATTR_NUM,    msInput5_attrTbl,  zcl_multistate_input_register,  app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL5_ATTR_NUM,      level5_attrTbl,    zcl_level_register,             app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL5_ATTR_NUM, lightColorCtrl5_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP5_CB_CLUSTER_NUM = (sizeof(g_appEp5ClusterList)/sizeof(g_appEp5ClusterList[0]));
@@ -1041,6 +1058,7 @@ const zcl_specClusterInfo_t g_appEp6ClusterList[] = {
     {ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC,MANUFACTURER_CODE_NONE, ZCL_MSINPUT6_ATTR_NUM,    msInput6_attrTbl,  zcl_multistate_input_register, app_msInputCb   },
     {ZCL_CLUSTER_GEN_LEVEL_CONTROL,         MANUFACTURER_CODE_NONE, ZCL_LEVEL6_ATTR_NUM,      level6_attrTbl,    zcl_level_register,            app_levelCb     },
     {ZCL_CLUSTER_LIGHTING_COLOR_CONTROL,    MANUFACTURER_CODE_NONE, ZCL_LIGHT_COLOR_CTRL6_ATTR_NUM, lightColorCtrl6_attrTbl, zcl_lightColorCtrl_register, app_colorCtrlCb},
+    {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING, MANUFACTURER_CODE_NONE, 0, NULL, zcl_windowCovering_register, NULL},
 };
 
 uint8_t APP_EP6_CB_CLUSTER_NUM = (sizeof(g_appEp6ClusterList)/sizeof(g_appEp6ClusterList[0]));

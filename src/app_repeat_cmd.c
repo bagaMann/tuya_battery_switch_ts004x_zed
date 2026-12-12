@@ -31,7 +31,7 @@ repeat_cmd_t *app_find_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, u
                                               addr->extAddr[4], addr->extAddr[5], addr->extAddr[6], addr->extAddr[7]);
     for (uint8_t i = 0; i < REPEAT_CMD_NUM; i++) {
         if (repeat_cmd[i].used) {
-            if (repeat_cmd[i].clId == clId && repeat_cmd[i].srcEp == srcEp &&
+            if (repeat_cmd[i].clId == clId && (!srcEp || repeat_cmd[i].srcEp == srcEp) &&
                     repeat_cmd[i].dstEp == dstEp && repeat_cmd[i].dstAddrMode == addrMode) {
                 if (repeat_cmd[i].dstAddrMode == APS_SHORT_GROUPADDR_NOEP) {
                     if (repeat_cmd[i].dstAddr.shortAddr == addr->shortAddr) {
@@ -71,7 +71,7 @@ void app_del_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t add
     }
 }
 
-bool app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t addrMode, tl_zb_addr_t addr, uint8_t cmdId, void *args) {
+repeat_cmd_t *app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t addrMode, tl_zb_addr_t addr, uint8_t cmdId, void *args) {
 
     APP_DEBUG(DEBUG_REPEAT_EN, "app_add_repeat_cmd - clId: 0x%04x, srcEp: %d, dstEp: %d, addrMode: %d, addr: 0x%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
                                                 clId, srcEp, dstEp, addrMode,
@@ -131,11 +131,11 @@ bool app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t add
                 }
                 timerRepeatCmdNumClearEvt = TL_ZB_TIMER_SCHEDULE(timerRepeatCmdNumClearCb, NULL, TIMEOUT_30SEC);
             }
-            return true;
+            return &repeat_cmd[i];
         }
     }
 
-    return false;
+    return NULL;
 }
 
 void app_reset_repeat_cmd() {

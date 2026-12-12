@@ -23,6 +23,7 @@
 #include "app_level.h"
 #include "app_color_temp.h"
 #include "app_repeat_cmd.h"
+#include "app_cover.h"
 
 typedef struct {
     uint8_t keyType; /* CERTIFICATION_KEY or MASTER_KEY key for touch-link or distribute network

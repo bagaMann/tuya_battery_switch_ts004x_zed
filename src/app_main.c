@@ -96,6 +96,11 @@ bdb_commissionSetting_t g_bdbCommissionSetting = {
 static void afApsAckCb(void *args) {
 
     apsdeDataConf_t *pApsDataCnf = (apsdeDataConf_t *)args;
+    if (pApsDataCnf->clusterId == ZCL_CLUSTER_CLOSURES_WINDOW_COVERING) {
+        app_cover_confirm(pApsDataCnf);
+        if (repeat_cmd_num == 0) clearButtonSleepTimer();
+        return;
+    }
     repeat_cmd_t *r_cmd = app_find_repeat_cmd(pApsDataCnf->clusterId,
                                               pApsDataCnf->srcEndpoint,
                                               pApsDataCnf->dstEndpoint,
@@ -185,6 +190,7 @@ void user_app_init(void)
     /* Initialize ZCL layer */
     /* Register Incoming ZCL Foundation command/response messages */
     zcl_init(app_zclProcessIncomingMsg);
+    zcl_registerAttrWriteHandler(device_coverPositionWrite);
 
     /* register endPoint */
     af_endpointRegister(APP_ENDPOINT1, (af_simple_descriptor_t *)&app_ep1Desc, zcl_rx_handler, afApsAckCb);

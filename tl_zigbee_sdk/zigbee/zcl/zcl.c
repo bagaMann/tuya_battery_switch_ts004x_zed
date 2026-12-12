@@ -528,6 +528,13 @@ _CODE_ZCL_ zclAttrInfo_t *zcl_attrRead(u8 endpoint, u16 clusterId, u16 attrId, s
     }
 }
 
+static zcl_attrWriteHandler_t attrWriteHandler;
+
+_CODE_ZCL_ void zcl_registerAttrWriteHandler(zcl_attrWriteHandler_t handler)
+{
+    attrWriteHandler = handler;
+}
+
 /*********************************************************************
  * @fn      zcl_attrWrite
  *
@@ -558,6 +565,13 @@ _CODE_ZCL_ status_t zcl_attrWrite(u8 endpoint, u16 clusterId, zclWriteRec_t *pWr
 
     if (!pAttrEntry->data) {
         return ZCL_STA_UNSUPPORTED_ATTRIBUTE;
+    }
+
+    if (attrWriteHandler) {
+        status_t status = attrWriteHandler(endpoint, clusterId, pWriteRec, enable);
+        if (status != ZCL_STA_SUCCESS) {
+            return status;
+        }
     }
 
     if (enable) {
@@ -622,6 +636,15 @@ _CODE_ZCL_ static u8 zcl_buildHdr(u8 *buf, u8 clusterSpec, u8 dir, u8 disDefRsp,
 _CODE_ZCL_ status_t zcl_sendCmd(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u8 cmd, u8 specific,
                                 u8 direction, u8 disableDefaultRsp, u16 manuCode, u8 seqNo, u16 cmdPldLen, u8 *cmdPld)
 {
+    u8 apsCounter = 0;
+    return zcl_sendCmdWithApsCounter(srcEp, pDstEpInfo, clusterId, cmd, specific, direction,
+                                   disableDefaultRsp, manuCode, seqNo, cmdPldLen, cmdPld, &apsCounter);
+}
+
+_CODE_ZCL_ status_t zcl_sendCmdWithApsCounter(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u8 cmd, u8 specific,
+                                            u8 direction, u8 disableDefaultRsp, u16 manuCode, u8 seqNo,
+                                            u16 cmdPldLen, u8 *cmdPld, u8 *apsCounter)
+{
     u8 *asdu = (u8 *)ev_buf_allocate(5 /* ZCL header */ + cmdPldLen);
     if (!asdu) {
         return ZCL_STA_INSUFFICIENT_SPACE;
@@ -633,11 +656,12 @@ _CODE_ZCL_ status_t zcl_sendCmd(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u
     pAsdu += zcl_buildHdr(asdu, specific, direction, disableDefaultRsp, manuCode, seqNo, cmd);
 
     /* Add ZCL payload */
-    memcpy(pAsdu, cmdPld, cmdPldLen);
+    if (cmdPldLen) {
+        memcpy(pAsdu, cmdPld, cmdPldLen);
+    }
     u16 asdulength = pAsdu - asdu + cmdPldLen;
 
-    u8 apsCnt = 0;
-    u8 status = af_dataSend(srcEp, pDstEpInfo, clusterId, asdulength, asdu, &apsCnt);
+    u8 status = af_dataSend(srcEp, pDstEpInfo, clusterId, asdulength, asdu, apsCounter);
 
     ev_buf_free(asdu);
 

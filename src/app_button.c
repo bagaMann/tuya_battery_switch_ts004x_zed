@@ -18,6 +18,7 @@ typedef struct {
     uint32_t    hold_time;
     uint32_t    gpio;
     bool        dir_up;
+    bool        coverJog;
 } app_button_t;
 
 enum {
@@ -736,6 +737,160 @@ static void read_button_toggle(uint8_t i) {
     }
 }
 
+static void coverShortPress(uint8_t index) {
+    app_button_t *button = &app_button[index];
+    uint8_t endpoint = index + 1;
+    uint8_t mode = device_settings.switchType[index];
+
+    switch (mode) {
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER:
+            app_cover_send(endpoint, button->dir_up ? ZCL_CMD_DOWN_CLOSE : ZCL_CMD_UP_OPEN, 0);
+            button->dir_up = !button->dir_up;
+            break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN:
+            app_cover_send(endpoint, ZCL_CMD_UP_OPEN, 0);
+            break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE:
+            app_cover_send(endpoint, ZCL_CMD_DOWN_CLOSE, 0);
+            break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP:
+            app_cover_send(endpoint, ZCL_CMD_STOP, 0);
+            break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_POSITION:
+            app_cover_send(endpoint, ZCL_CMD_GO_TO_LIFT_PERCENTAGE,
+                           ZCL_COVER_POSITION_MAX - g_zcl_onOffCfgAttrs[index].coverPosition);
+            break;
+    }
+}
+
+static void coverHold(uint8_t index) {
+    app_button_t *button = &app_button[index];
+    uint8_t mode = device_settings.switchType[index];
+    if (buttonFindBindFlag) {
+        buttonFindBindFlag = false;
+        light_blink_start(1, 500, 100);
+        if (timerButtonFindBindEvt) {
+            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
+        }
+        app_findBindStart(index);
+    } else if (factory_reset) {
+        if (timerFactoryResetEvt) {
+            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
+        }
+        button_factory_reset_start();
+    } else if (button->counter == 1 && zb_isDeviceJoinedNwk() &&
+               (mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN || mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE)) {
+        app_cover_send(index + 1, mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN ? ZCL_CMD_UP_OPEN : ZCL_CMD_DOWN_CLOSE, 0);
+        button->coverJog = true;
+    } else if (button->counter > 1) {
+        // A held last press still counts towards wake-up, pairing, or reboot.
+        return;
+    }
+
+    button->hold = HOLD_FIX;
+    button->pressed = false;
+    button->counter = 0;
+    if (!repeat_cmd_num) {
+        clearSleepTimer();
+    }
+}
+
+static void read_button_cover(uint8_t index) {
+    app_button_t *button = &app_button[index];
+    if (!drv_gpio_read(button->gpio)) {
+        if (button->debounce < DEBOUNCE_BUTTON) {
+            button->debounce++;
+            if (button->debounce == DEBOUNCE_BUTTON) {
+                if (!button->pressed) {
+                    if (!button->counter || clock_time_exceed(button->released_time, TIMEOUT_TICK_500MS)) {
+                        button->counter = 0;
+                    }
+                    button->counter++;
+                    button->pressed = true;
+                    button->released = false;
+                    button->hold_time = clock_time();
+                    g_appCtx.not_sleep = true;
+                    button_clear_sleep();
+                    light_blink_start(1, 30, 1);
+                }
+            }
+        } else if (button->pressed && !button->hold && clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
+            coverHold(index);
+        }
+        return;
+    }
+
+    if (button->debounce > 1) {
+        button->debounce--;
+        if (button->debounce == 1) {
+            if (button->hold) {
+                if (button->coverJog && zb_isDeviceJoinedNwk()) {
+                    g_appCtx.not_sleep = true;
+                    app_cover_send(index + 1, ZCL_CMD_STOP, 0);
+                }
+                button->coverJog = false;
+                button->hold = HOLD_NOT_PRESENT;
+                if (!repeat_cmd_num) {
+                    clearSleepTimer();
+                }
+            } else if (button->pressed) {
+                button->pressed = false;
+                button->released = true;
+                button->released_time = clock_time();
+            }
+        }
+    } else if (button->released && clock_time_exceed(button->released_time, TIMEOUT_TICK_500MS)) {
+        switch (button->counter) {
+            case ACTION_SINGLE:
+            case ACTION_DOUBLE:
+                if (zb_isDeviceJoinedNwk()) {
+                    if (button->counter == ACTION_SINGLE) {
+                        coverShortPress(index);
+                    } else if (device_settings.switchType[index] != ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP) {
+                        app_cover_send(index + 1, ZCL_CMD_STOP, 0);
+                    }
+                } else if (!zb_isDeviceFactoryNew()) {
+                    zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+                    app_setPollRate(TIMEOUT_20SEC, 5);
+                }
+                break;
+            case BATTERY_COUNTER:
+                buttonFindBindFlag = true;
+                light_blink_stop();
+                light_blink_start(1, 2000, 1);
+                batteryCb(NULL);
+                if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
+                    app_setPollRate(TIMEOUT_20SEC, 5);
+                }
+                if (timerButtonFindBindEvt) {
+                    TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
+                }
+                timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
+                break;
+            case RESET_DEVICE_COUNTER:
+                zb_resetDevice();
+                break;
+            default:
+                if (button->counter >= FR_COUNTER_MAX) {
+                    g_appCtx.not_sleep = true;
+                    factory_reset = true;
+                    light_blink_stop();
+                    light_on();
+                    if (timerFactoryResetEvt) {
+                        TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
+                    }
+                    timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
+                }
+                break;
+        }
+        button->counter = 0;
+        button->released = false;
+        if (!repeat_cmd_num) {
+            clearSleepTimer();
+        }
+    }
+}
+
 void button_handler() {
 
     for (uint8_t i = 0; i < (device_button_model + 1); i++) {
@@ -759,6 +914,13 @@ void button_handler() {
                 break;
             case ZCL_CUSTOM_SWITCH_TYPE_SCENE:
                 read_button_scene(i);
+                break;
+            case ZCL_CUSTOM_SWITCH_TYPE_COVER:
+            case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN:
+            case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE:
+            case ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP:
+            case ZCL_CUSTOM_SWITCH_TYPE_COVER_POSITION:
+                read_button_cover(i);
                 break;
             default:
                 break;
@@ -807,6 +969,7 @@ void button_init() {
         button->pressed = false;
         button->released = false;
         button->dir_up = false;
+        button->coverJog = false;
         button->pressed_time = clock_time();
     }
 }

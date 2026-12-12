@@ -40,9 +40,17 @@ void app_findBindStart(uint8_t i) {
     uint8_t endpoint = i+1;
     light_blink_stop();
     if (!findbind->timerBdbFindBindEvt) {
+        static uint16_t switchCluster[] = {ZCL_CLUSTER_GEN_ON_OFF};
+        static uint16_t coverCluster[] = {ZCL_CLUSTER_CLOSURES_WINDOW_COVERING};
+        uint8_t mode = device_settings.switchType[i];
+        uint16_t *cluster = mode >= ZCL_CUSTOM_SWITCH_TYPE_COVER && mode < ZCL_CUSTOM_SWITCH_TYPE_MAXNUM
+                            ? coverCluster : switchCluster;
+        bdb_findBindMatchClusterSet(1, cluster);
+
         aps_binding_entry_t *bind_tbl = aps_bindingTblEntryGet();
         for (uint8_t i = 0; i < APS_BINDING_TABLE_NUM; i++) {
-            if (bind_tbl->used && bind_tbl->srcEp == endpoint && bind_tbl->clusterId == ZCL_CLUSTER_GEN_ON_OFF) {
+            if (bind_tbl->used && bind_tbl->srcEp == endpoint && bind_tbl->clusterId == *cluster &&
+                bind_tbl->dstAddrMode == APS_LONG_DSTADDR_WITHEP) {
                 if (memcmp(bind_tbl->dstExtAddrInfo.extAddr, findbind->extAddrCoordinator, 8)) {
                     APP_DEBUG(DEBUG_FINDBIND_EN, "Deleted src_ep: %d, dst_ep: %d, ieee: 0x%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
                             bind_tbl->srcEp, bind_tbl->dstExtAddrInfo.dstEp,

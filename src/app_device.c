@@ -15,6 +15,50 @@ static uint8_t zb_modelId[14] = {12,'T','S','0','0','4','1','-','z','-','S','l',
 device_button_model_t device_button_model = DEVICE_MODEL;
 device_settings_t device_settings;
 
+static void coverPositionRestore(void) {
+    // Keep the existing user configuration record readable after OTA.
+    uint8_t positions[DEVICE_BUTTON_MAX];
+#if NV_ENABLE
+    nv_sts_t status = nv_flashReadNew(1, NV_MODULE_APP, NV_ITEM_APP_COVER_POSITION, sizeof(positions), positions);
+    if (status != NV_SUCC)
+#endif
+    {
+        memset(positions, ZCL_COVER_POSITION_DEFAULT, sizeof(positions));
+    }
+
+    for (uint8_t i = 0; i < DEVICE_BUTTON_MAX; i++) {
+        g_zcl_onOffCfgAttrs[i].coverPosition = positions[i] <= ZCL_COVER_POSITION_MAX ? positions[i] : ZCL_COVER_POSITION_DEFAULT;
+    }
+}
+
+status_t device_coverPositionWrite(uint8_t endpoint, uint16_t clusterId, const zclWriteRec_t *record, bool enable) {
+    if (clusterId != ZCL_CLUSTER_GEN_ON_OFF_SWITCH_CONFIG || record->attrID != ZCL_CUSTOM_ATTRID_COVER_POSITION) {
+        return ZCL_STA_SUCCESS;
+    }
+
+    uint8_t position = record->attrData[0];
+    if (endpoint < APP_ENDPOINT1 || endpoint > device_button_model + 1 || position > ZCL_COVER_POSITION_MAX) {
+        return ZCL_STA_INVALID_VALUE;
+    }
+
+    uint8_t index = endpoint - APP_ENDPOINT1;
+    if (!enable || g_zcl_onOffCfgAttrs[index].coverPosition == position) {
+        return ZCL_STA_SUCCESS;
+    }
+
+#if NV_ENABLE
+    uint8_t positions[DEVICE_BUTTON_MAX];
+    for (uint8_t i = 0; i < DEVICE_BUTTON_MAX; i++) {
+        positions[i] = g_zcl_onOffCfgAttrs[i].coverPosition;
+    }
+    positions[index] = position;
+    if (nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_COVER_POSITION, sizeof(positions), positions) == NV_SUCC) {
+        return ZCL_STA_SUCCESS;
+    }
+#endif
+    return ZCL_STA_FAILURE;
+}
+
 static void device_model_init() {
 
     switch(device_button_model) {
@@ -87,6 +131,18 @@ nv_sts_t device_settings_default() {
     device_settings.crc = checksum((uint8_t*)&device_settings, sizeof(device_settings_t)-1);
     st = nv_flashWriteNew(1, NV_MODULE_APP,  NV_ITEM_APP_USER_CFG, sizeof(device_settings_t), (uint8_t*)&device_settings);
 
+    uint8_t positions[DEVICE_BUTTON_MAX];
+    memset(positions, ZCL_COVER_POSITION_DEFAULT, sizeof(positions));
+    nv_sts_t coverStatus = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_COVER_POSITION, sizeof(positions), positions);
+    if (coverStatus == NV_SUCC) {
+        for (uint8_t i = 0; i < DEVICE_BUTTON_MAX; i++) {
+            g_zcl_onOffCfgAttrs[i].coverPosition = positions[i];
+        }
+    }
+    if (st == NV_SUCC) {
+        st = coverStatus;
+    }
+
 #else
     st = NV_ENABLE_PROTECT_ERROR;
 #endif
@@ -97,6 +153,7 @@ nv_sts_t device_settings_default() {
 nv_sts_t device_settings_restore() {
 
     nv_sts_t st = NV_SUCC;
+    coverPositionRestore();
 
 #if NV_ENABLE
 

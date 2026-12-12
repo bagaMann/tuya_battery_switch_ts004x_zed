@@ -111,6 +111,7 @@
 #endif
     #define CLOCK_SYS_CLOCK_HZ          48000000
     #define NV_ITEM_APP_USER_CFG        (NV_ITEM_APP_GP_TRANS_TABLE + 1)    // see sdk/proj/drivers/drv_nv.h
+    #define NV_ITEM_APP_COVER_POSITION  (NV_ITEM_APP_USER_CFG + 1)
 #elif defined(MCU_CORE_8278)
     #define FLASH_CAP_SIZE_1M           1
     #define BOARD                       BOARD_8278_DONGLE//BOARD_8278_EVK
@@ -167,6 +168,7 @@
 #define ZCL_MULTISTATE_INPUT_SUPPORT                ON
 #define ZCL_LEVEL_CTRL_SUPPORT                      ON
 #define ZCL_LIGHT_COLOR_CONTROL_SUPPORT             ON
+#define ZCL_WINDOW_COVERING_SUPPORT                 ON
 
 /**********************************************************************
  * Stack configuration

@@ -68,6 +68,7 @@ typedef struct {
     uint8_t switchActions;
     uint8_t custom_swtichType; // custom RW
     uint8_t device_model;
+    uint8_t coverPosition;
 } zcl_onOffCfgAttr_t;
 
 /**

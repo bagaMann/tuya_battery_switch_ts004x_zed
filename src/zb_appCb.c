@@ -101,7 +101,7 @@ static s32 app_rejoinBackoff(void *arg)
 {
     static bool rejoinMode = REJOIN_SECURITY;
 
-    if (zb_isDeviceFactoryNew()) {
+    if (zb_isDeviceFactoryNew() || zb_isDeviceJoinedNwk()) {
         rejoinBackoffTimerEvt = NULL;
         return -1;
     }
@@ -368,6 +368,8 @@ void app_leaveCnfHandler(nlme_leave_cnf_t *pLeaveCnf)
             TL_ZB_TIMER_CANCEL(&rejoinBackoffTimerEvt);
         }
 
+        button_cancel_command();
+        findbind->addrCoordinatorSet = false;
         zb_deviceFactoryNewSet(true);
 
         uint16_t jitter = 0;

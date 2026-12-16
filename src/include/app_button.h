@@ -13,8 +13,11 @@ typedef enum {
 } switch_action_t;
 
 void button_handler();
-bool button_idle();
-void button_init();
+bool button_idle(void);
+bool button_pin_changed(void);
+void button_init(void);
+bool button_command_pending(void);
+void button_cancel_command(void);
 void button_clear_sleep();
 void clearButtonSleepTimer();
 

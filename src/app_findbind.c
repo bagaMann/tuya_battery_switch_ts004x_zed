@@ -51,7 +51,7 @@ void app_findBindStart(uint8_t i) {
         for (uint8_t i = 0; i < APS_BINDING_TABLE_NUM; i++) {
             if (bind_tbl->used && bind_tbl->srcEp == endpoint && bind_tbl->clusterId == *cluster &&
                 bind_tbl->dstAddrMode == APS_LONG_DSTADDR_WITHEP) {
-                if (memcmp(bind_tbl->dstExtAddrInfo.extAddr, findbind->extAddrCoordinator, 8)) {
+                if (findbind->addrCoordinatorSet && memcmp(bind_tbl->dstExtAddrInfo.extAddr, findbind->extAddrCoordinator, 8)) {
                     APP_DEBUG(DEBUG_FINDBIND_EN, "Deleted src_ep: %d, dst_ep: %d, ieee: 0x%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
                             bind_tbl->srcEp, bind_tbl->dstExtAddrInfo.dstEp,
                             bind_tbl->dstExtAddrInfo.extAddr[0], bind_tbl->dstExtAddrInfo.extAddr[1],
@@ -87,15 +87,16 @@ static void app_getIeee(uint16_t dstAddr) {
 }
 
 int32_t app_getCoordinatorExtAddrCb(void *args) {
-
-//    printf("app_bindTimerCb: network: %d\r\n", zb_isDeviceJoinedNwk());
-    if (zb_isDeviceJoinedNwk()) {
-        if (!findbind->addrCoordinatorSet) {
+    // A cached address is sufficient even with the coordinator powered off.
+    // Avoid a permanent 2 s request loop if no coordinator replies.
+    findbind->timerGetIeeeCoordinatorEvt = NULL;
+    if (zb_isDeviceJoinedNwk() && !findbind->addrCoordinatorSet) {
+        if (zb_getExtAddrByNwkAddr(0x0000, findbind->extAddrCoordinator) == SUCCESS) {
+            findbind->addrCoordinatorSet = true;
+        } else {
             app_getIeee(0x0000);
-            return 0;
         }
     }
-
     return -1;
 }
 

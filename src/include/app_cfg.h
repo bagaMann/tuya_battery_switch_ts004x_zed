@@ -66,7 +66,7 @@
 
 /* Debug mode config */
 #ifndef UART_PRINTF_MODE
-#define	UART_PRINTF_MODE                ON
+#define	UART_PRINTF_MODE                OFF
 #endif
 #define USB_PRINTF_MODE         		OFF
 

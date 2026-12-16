@@ -4,6 +4,10 @@ static ev_timer_event_t *timerRepeatCmdNumClearEvt = NULL;
 static repeat_cmd_t repeat_cmd[REPEAT_CMD_NUM];
 uint8_t repeat_cmd_num = 0;
 
+repeat_cmd_t *app_repeat_entry(uint8_t i) {
+    return &repeat_cmd[i];
+}
+
 static int32_t timerRepeatCmdNumClearCb(void *args) {
     APP_DEBUG(DEBUG_REPEAT_EN, "timerRepeatCmdNumClearCb()\r\n");
     repeat_cmd_num = 0;
@@ -80,6 +84,7 @@ repeat_cmd_t *app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, ui
     for (uint8_t i = 0; i < REPEAT_CMD_NUM; i++) {
         if (!repeat_cmd[i].used) {
             repeat_cmd_num++;
+            repeat_cmd[i].submitPending = false;
             repeat_cmd[i].used = true;
             repeat_cmd[i].clId = clId;
             repeat_cmd[i].srcEp = srcEp;
@@ -139,5 +144,6 @@ repeat_cmd_t *app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, ui
 }
 
 void app_reset_repeat_cmd() {
+    repeat_cmd_num = 0;
     memset(repeat_cmd, 0, sizeof(repeat_cmd));
 }

@@ -8,24 +8,18 @@
 #define RESET_DEVICE_COUNTER    10
 
 typedef struct {
-    bool        released;
+    bool        service;
     bool        pressed;
     bool        hold;
     uint8_t     counter;
     uint8_t     debounce;
-    uint32_t    pressed_time;
+    uint8_t     mode;
     uint32_t    released_time;
     uint32_t    hold_time;
     uint32_t    gpio;
     bool        dir_up;
-    bool        coverJog;
+    bool        momentarySent;
 } app_button_t;
-
-enum {
-    HOLD_NOT_PRESENT = 0,
-    HOLD_PRESENT,
-    HOLD_FIX
-};
 
 static ev_timer_event_t *timerClearSleepEvt = NULL;
 static ev_timer_event_t *timerFactoryResetEvt = NULL;
@@ -39,7 +33,7 @@ static int32_t clearSleepCb(void *args) {
     APP_DEBUG(DEBUG_PM_EN, "clearSleepCb\r\n");
 
     if ((!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used || g_appCtx.timerSetPollRateEvt->isBusy) &&
-            !g_appCtx.ota && !buttonFindBindFlag) {
+            !g_appCtx.ota && !buttonFindBindFlag && !factory_reset) {
         g_appCtx.not_sleep = false;
     }
 
@@ -60,6 +54,8 @@ static void button_factory_reset_start() {
 
     factory_reset = false;
 
+    button_cancel_command();
+    findbind->addrCoordinatorSet = false;
     zb_factoryReset();
 
     g_appCtx.net_steer_start = true;
@@ -90,850 +86,304 @@ static int32_t clearButtonFindBindFlagCb(void *args) {
     return -1;
 }
 
-static void read_button_color_temp(uint8_t i) {
-    uint8_t up_down;
-    app_button_t *button = &app_button[i];
+// Store only an action that has not yet been submitted to the stack.
+// Never replay a transmitted Toggle, even if its APS acknowledgement was lost.
+typedef enum {
+    KEY_ONOFF, KEY_SCENE, KEY_COVER, KEY_COVER_ALTERNATE, KEY_REPORT,
+    KEY_LEVEL_MOVE, KEY_LEVEL_STEP, KEY_LEVEL_STOP,
+    KEY_COLOR_MOVE, KEY_COLOR_STEP, KEY_COLOR_STOP
+} key_action_t;
 
-    switch(device_settings.switchType[i]) {
-        case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_UP:
-            up_down = COLOR_MOVE_UP;
+typedef struct {
+    key_action_t action;
+    uint8_t index;
+    uint8_t value;
+    uint8_t position;
+} key_command_t;
+
+static key_command_t pendingCommand;
+static ev_timer_event_t *pendingExpiryEvt;
+
+static void sendCommand(key_command_t cmd) {
+    uint8_t ep = cmd.index + 1;
+    app_button_t *button = &app_button[cmd.index];
+    switch (cmd.action) {
+        case KEY_ONOFF:
+            if (button->mode == ZCL_SWITCH_TYPE_MOMENTARY && button->pressed) {
+                button->momentarySent = true;
+            }
+            app_cmdOnOff(ep, cmd.value);
             break;
-        case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_DOWN:
-            up_down = COLOR_MOVE_DOWN;
-            break;
-        default:
-            break;
-    }
-
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->pressed) {
-            if (clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-                if (button->hold == HOLD_NOT_PRESENT) {
-                    button->hold = HOLD_PRESENT;
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Color temperature. Press and hold button: %d\r\n", i+1);
-                    if (buttonFindBindFlag) {
-                        buttonFindBindFlag = false;
-                        light_blink_start(1, 500, 100);
-                        if (timerButtonFindBindEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        }
-                        app_findBindStart(i);
-                    } else if (factory_reset) {
-                        if (timerFactoryResetEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                        }
-                        button_factory_reset_start();
-                    } else {
-                        if (device_settings.switchType[i] == ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE) {
-                            if (!button->dir_up) {
-                                up_down = LEVEL_MOVE_UP;
-                                button->dir_up = true;
-                            } else {
-                                up_down = LEVEL_MOVE_DOWN;
-                                button->dir_up = false;
-                            }
-                        }
-                        APP_DEBUG(DEBUG_BUTTON_EN, "Color temperature. Key: %d, up_down: %d, button->dir_up: %d\r\n", i+1, up_down, button->dir_up);
-                        app_color_move_to_temp(i+1, up_down);
-                    }
-                }
-            }
-        }
-        if (button->debounce != DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-                button->pressed = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d pressed level\r\n", i+1);
-                light_blink_start(1, 30, 1);
-                if (!clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-                    button->counter++;
-                } else {
-                    button->counter = 1;
-                    if (!zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew()) {
-                        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                        app_setPollRate(TIMEOUT_20SEC, 5);
-                    }
-                }
-                button->hold_time = button->pressed_time = clock_time();
-            }
-        }
-    } else {
-        if (button->debounce != 1) {
-            button->debounce--;
-            if (button->debounce == 1 && (button->pressed || button->hold == HOLD_FIX)) {
-                button->released = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d released level\r\n", i+1);
-            }
-        }
-    }
-
-    if (button->released && clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-        if (button->counter == RESET_DEVICE_COUNTER) {
-            zb_resetDevice();
-        } else if (button->counter >= FR_COUNTER_MAX) {
-            APP_DEBUG(DEBUG_BUTTON_EN, "Reset Factory is ready from color temperature\r\n");
-            factory_reset = true;
-            light_blink_stop();
-            light_on();
-            if (timerFactoryResetEvt) {
-                TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-            }
-            timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-        } else {
-            if (button->hold) {
-                APP_DEBUG(DEBUG_BUTTON_EN, "Color temperature. Released button: %d\r\n", i+1);
-                app_color_stop_step(i+1);
-            } else {
-                APP_DEBUG(DEBUG_BUTTON_EN, "Color temperature. Button %d press %d times\r\n", i+1, button->counter);
-                switch(button->counter) {
-                    case ACTION_SINGLE:                                         // 1
-                        if (device_settings.switchType[i] != ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE) {
-                            app_color_step_temp(i+1, up_down);
-                        }
-                        break;
-                    case BATTERY_COUNTER:                                       // 4
-                        buttonFindBindFlag = true;
-                        light_blink_stop();
-                        light_blink_start(1, 2000, 1);
-                        batteryCb(NULL);
-                        if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                            app_setPollRate(TIMEOUT_20SEC, 5);
-                        }
-                        if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-                        break;
-                    default:
-                        break;
-                }
-
-            }
-            if (!repeat_cmd_num) clearSleepTimer();
-        }
-
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->hold = HOLD_NOT_PRESENT;
-    } else if (button->pressed && button->counter == 1 && button->hold == HOLD_PRESENT) {
-        button->hold = HOLD_FIX;
-        button->counter = 0;
-        button->pressed = false;
-        if (!repeat_cmd_num) clearSleepTimer();
-    }
-}
-
-static void read_button_level(uint8_t i) {
-    uint8_t up_down;
-    uint8_t cmdOnOff = 0xFF;
-    app_button_t *button = &app_button[i];
-    zcl_levelAttr_t *levelAttr = zcl_levelAttrsGet();
-    levelAttr += i;
-
-    switch(device_settings.switchType[i]) {
-        case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP:
-            up_down = LEVEL_MOVE_UP;
-            cmdOnOff = ZCL_CMD_ONOFF_ON;
-            break;
-        case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN:
-            up_down = LEVEL_MOVE_DOWN;
-            cmdOnOff = ZCL_CMD_ONOFF_OFF;
-            break;
-        default:
-            break;
-    }
-
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->pressed) {
-            if (clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-                if (button->hold == HOLD_NOT_PRESENT) {
-                    button->hold = HOLD_PRESENT;
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Level. Press and hold button: %d\r\n", i+1);
-                    if (buttonFindBindFlag) {
-                        buttonFindBindFlag = false;
-                        light_blink_start(1, 500, 100);
-                        if (timerButtonFindBindEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        }
-                        app_findBindStart(i);
-                    } else if (factory_reset) {
-                        if (timerFactoryResetEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                        }
-                        button_factory_reset_start();
-                    } else {
-                        if (device_settings.switchType[i] == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE) {
-                            if (!button->dir_up) {
-                                up_down = LEVEL_MOVE_UP;
-                                button->dir_up = true;
-                            } else {
-                                up_down = LEVEL_MOVE_DOWN;
-                                button->dir_up = false;
-                            }
-                        }
-                        APP_DEBUG(DEBUG_BUTTON_EN, "Level. Key: %d, up_down: %d, button->dir_up: %d\r\n", i+1, up_down, button->dir_up);
-                        app_move_to_level(i+1, up_down);
-                    }
-                }
-            }
-        }
-        if (button->debounce != DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-                button->pressed = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d pressed level\r\n", i+1);
-                light_blink_start(1, 30, 1);
-                if (!clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-                    button->counter++;
-                } else {
-                    button->counter = 1;
-                    if (!zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew()) {
-                        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                        app_setPollRate(TIMEOUT_20SEC, 5);
-                    }
-                }
-                button->hold_time = button->pressed_time = clock_time();
-            }
-        }
-    } else {
-        if (button->debounce != 1) {
-            button->debounce--;
-            if (button->debounce == 1 && (button->pressed || button->hold == HOLD_FIX)) {
-                button->released = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d released level\r\n", i+1);
-            }
-        }
-    }
-
-    if (button->released && clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-        if (button->counter == RESET_DEVICE_COUNTER) {
-            zb_resetDevice();
-        } else if (button->counter >= FR_COUNTER_MAX) {
-            APP_DEBUG(DEBUG_BUTTON_EN, "Reset Factory is ready from level\r\n");
-            factory_reset = true;
-            light_blink_stop();
-            light_on();
-            if (timerFactoryResetEvt) {
-                TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-            }
-            timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-        } else {
-            if (button->hold) {
-                APP_DEBUG(DEBUG_BUTTON_EN, "Level. Released button: %d\r\n", i+1);
-                app_stop_level(i+1);
-            } else {
-                APP_DEBUG(DEBUG_BUTTON_EN, "Level. Button %d press %d times\r\n", i+1, button->counter);
-                switch(button->counter) {
-                    case ACTION_SINGLE:                                         // 1
-                        if (device_settings.switchType[i] == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE) {
-                            cmdOnOff = ZCL_CMD_ONOFF_TOGGLE;
-                        }
-                        app_cmdOnOff(i+1, cmdOnOff);
-                        break;
-                    case ACTION_DOUBLE:                                         // 2
-                        if (device_settings.switchType[i] != ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE) {
-                            app_step_level(i+1, up_down);
-                        }
-                        break;
-                    case BATTERY_COUNTER:                                       // 4
-                        buttonFindBindFlag = true;
-                        light_blink_stop();
-                        light_blink_start(1, 2000, 1);
-                        batteryCb(NULL);
-                        if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                            app_setPollRate(TIMEOUT_20SEC, 5);
-                        }
-                        if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-                        break;
-                    default:
-                        break;
-                }
-
-            }
-            if (!repeat_cmd_num) clearSleepTimer();
-        }
-
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->hold = HOLD_NOT_PRESENT;
-    } else if (button->pressed && button->counter == 1 && button->hold == HOLD_PRESENT) {
-        button->hold = HOLD_FIX;
-        button->counter = 0;
-        button->pressed = false;
-        if (!repeat_cmd_num) clearSleepTimer();
-    }
-}
-
-static void read_button_multifunction(uint8_t i) {
-    bool report = false;
-    app_button_t *button = &app_button[i];
-    zcl_msInputAttr_t *msInputAttr = zcl_msInputAttrsGet();
-    msInputAttr += i;
-
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->pressed) {
-            if (clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-                if (button->hold == HOLD_NOT_PRESENT) {
-                    button->hold = HOLD_PRESENT;
-                    if (buttonFindBindFlag) {
-                        buttonFindBindFlag = false;
-                        light_blink_start(1, 500, 100);
-                        if (timerButtonFindBindEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        }
-                        app_findBindStart(i);
-                    } else if (factory_reset) {
-                        if (timerFactoryResetEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                        }
-                        button_factory_reset_start();
-                    } else {
-                        APP_DEBUG(DEBUG_BUTTON_EN, "Multifunction. Press and hold button: %d\r\n", i+1);
-                        msInputAttr->value = ACTION_HOLD;
-//                        APP_DEBUG(DEBUG_REPORTING_EN, "MSI report ep: %d value %d\r\n", i+1, msInputAttr->value);
-                        app_forcedReport(i+1, ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC, ZCL_MULTISTATE_INPUT_ATTRID_PRESENT_VALUE);
-                    }
-                }
-            }
-        }
-        if (button->debounce != DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-                button->pressed = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d pressed multifunction\r\n", i+1);
-                light_blink_start(1, 30, 1);
-                if (!clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-                    button->counter++;
-                } else {
-                    button->counter = 1;
-                    if (!zb_isDeviceJoinedNwk() && !zb_isDeviceFactoryNew()) {
-                        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                        app_setPollRate(TIMEOUT_20SEC, 5);
-                    }
-                }
-                button->hold_time = button->pressed_time = clock_time();
-            }
-        }
-    } else {
-        if (button->debounce != 1) {
-            button->debounce--;
-            if (button->debounce == 1 && (button->pressed || button->hold == HOLD_FIX)) {
-                button->released = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d released multifunction\r\n", i+1);
-            }
-        }
-    }
-
-    if (button->released && clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-        if (button->counter == RESET_DEVICE_COUNTER) {
-            zb_resetDevice();
-        } else if (button->counter >= FR_COUNTER_MAX) {
-            APP_DEBUG(DEBUG_BUTTON_EN, "Reset Factory is ready from multifunction\r\n");
-            factory_reset = true;
-            light_blink_stop();
-            light_on();
-            if (timerFactoryResetEvt) {
-                TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-            }
-            timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-        } else {
-            if (button->hold) {
-                msInputAttr->value = ACTION_RELEASE;
-                report = true;
-                APP_DEBUG(DEBUG_BUTTON_EN, "Multifunction. Released button: %d\r\n", i+1);
-            } else {
-                APP_DEBUG(DEBUG_BUTTON_EN, "Multifunction. Button %d press %d times\r\n", i+1, button->counter);
-                switch(button->counter) {
-                    case ACTION_SINGLE:                                         // 1
-                    case ACTION_DOUBLE:                                         // 2
-                    case ACTION_TRIPLE:                                         // 3
-                        msInputAttr->value = button->counter;
-                        report = true;
-                        break;
-                    case BATTERY_COUNTER:
-                        buttonFindBindFlag = true;
-                        light_blink_stop();
-                        light_blink_start(1, 2000, 1);
-                        batteryCb(NULL);
-                        if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                            app_setPollRate(TIMEOUT_20SEC, 5);
-                        }
-                        if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-                        break;
-                    default:
-                        break;
-                }
-
-            }
-            if (report) {
-//                APP_DEBUG(DEBUG_REPORTING_EN, "MSI report ep: %d value %d\r\n", i+1, msInputAttr->value);
-                app_forcedReport(i+1, ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC, ZCL_MULTISTATE_INPUT_ATTRID_PRESENT_VALUE);
-            }
-            clearSleepTimer();
-        }
-
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->hold = HOLD_NOT_PRESENT;
-    } else if (button->pressed && button->counter == 1 && button->hold == HOLD_PRESENT) {
-        button->hold = HOLD_FIX;
-        button->counter = 0;
-        button->pressed = false;
-        clearSleepTimer();
-    }
-}
-
-static void read_button_scene(uint8_t i) {
-    app_button_t *button = &app_button[i];
-
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->pressed) {
-            if (clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-                if (!button->hold) {
-                    button->hold = true;
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Scene. Press and hold button: %d\r\n", i+1);
-                    if (buttonFindBindFlag) {
-                        buttonFindBindFlag = false;
-                        light_blink_start(1, 500, 100);
-                        if (timerButtonFindBindEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        }
-                        app_findBindStart(i);
-                    } else if (factory_reset) {
-                        if (timerFactoryResetEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                        }
-                        button_factory_reset_start();
-                    }
-                }
-            }
-        }
-        if (button->debounce != DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d pressed scene\r\n", i+1);
-                light_blink_start(1, 30, 1);
-                if (button->counter == 0) {
-                    button->pressed = true;
-                    button->counter++;
-                    g_appCtx.not_sleep = true;
-                    if(zb_isDeviceJoinedNwk()) {
-                        app_scene_send(i+1);
-                    } else if (!zb_isDeviceFactoryNew()) {
-                        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                        app_setPollRate(TIMEOUT_20SEC, 5);
-                    }
-                } else if (button->pressed && !clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-                    button->counter++;
-                }
-                button->hold_time = button->pressed_time = clock_time();
-            }
-        }
-    } else {
-        if (button->debounce != 1) {
-            button->debounce--;
-            if (button->debounce == 1 && button->pressed) {
-                button->released = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d released scene\r\n", i+1);
-            }
-        }
-    }
-
-    if (button->released && clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-        APP_DEBUG(DEBUG_BUTTON_EN, "Scene. Button %d pressed %d times\r\n", i+1, button->counter);
-        if (button->counter == BATTERY_COUNTER) {
-            buttonFindBindFlag = true;
-            light_blink_stop();
-            light_blink_start(1, 2000, 1);
-            batteryCb(NULL);
-            if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                app_setPollRate(TIMEOUT_20SEC, 5);
-            }
-            if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-            timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-        } else if (button->counter == RESET_DEVICE_COUNTER) {
-            zb_resetDevice();
-        } else if (button->counter >= FR_COUNTER_MAX) {
-            APP_DEBUG(DEBUG_BUTTON_EN, "Reset Factory is ready from scene\r\n");
-            g_appCtx.not_sleep = true;
-            factory_reset = true;
-            light_blink_stop();
-            light_on();
-            if (timerFactoryResetEvt) {
-                TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-            }
-            timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-        }
-        if (!repeat_cmd_num) clearSleepTimer();
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->hold = false;
-    }
-}
-
-static void read_button_toggle(uint8_t i) {
-    uint8_t cmd_onoff;
-
-    app_button_t *button = &app_button[i];
-
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->pressed) {
-            if (clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-                if (button->hold == HOLD_NOT_PRESENT) {
-                    button->hold = HOLD_PRESENT;
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Toggle. Press and hold button: %d\r\n", i+1);
-                    if (buttonFindBindFlag) {
-                        buttonFindBindFlag = false;
-                        light_blink_start(1, 500, 100);
-                        if (timerButtonFindBindEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                        }
-                        app_findBindStart(i);
-                    } else if (factory_reset) {
-                        if (timerFactoryResetEvt) {
-                            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                        }
-                        button_factory_reset_start();
-                    }
-                }
-            }
-        }
-        if (button->debounce != DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d pressed toggle\r\n", i+1);
-                light_blink_start(1, 30, 1);
-                if (button->counter == 0) {
-                    button->pressed = true;
-                    button->counter++;
-                    g_appCtx.not_sleep = true;
-                    if(zb_isDeviceJoinedNwk()) {
-                        cmd_onoff = ZCL_CMD_ONOFF_ON;
-                        switch(device_settings.switchActions[i]) {
-                            case ZCL_SWITCH_ACTION_OFF_ON:
-                                cmd_onoff = ZCL_CMD_ONOFF_ON;
-                                break;
-                            case ZCL_SWITCH_ACTION_ON_OFF:
-                                cmd_onoff = ZCL_CMD_ONOFF_OFF;
-                                break;
-                            case ZCL_SWITCH_ACTION_TOGGLE:
-                                cmd_onoff = ZCL_CMD_ONOFF_TOGGLE;
-                                break;
-                            default:
-                                break;
-                        }
-                        app_cmdOnOff(i+1, cmd_onoff);
-                    } else if (!zb_isDeviceFactoryNew()) {
-                        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                        app_setPollRate(TIMEOUT_20SEC, 5);
-                    }
-                } else if (button->pressed && !clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-                    button->counter++;
-                }
-                button->hold_time = button->pressed_time = clock_time();
-            }
-        }
-    } else {
-        if (button->debounce != 1) {
-            button->debounce--;
-            if (button->debounce == 1 && (button->pressed || button->hold == HOLD_FIX)) {
-                button->released = true;
-                g_appCtx.not_sleep = true;
-//                APP_DEBUG(DEBUG_BUTTON_EN, "Key %d released toggle\r\n", i+1);
-                if((button->counter == 1 || button->hold == HOLD_FIX) && zb_isDeviceJoinedNwk()) {
-                    if (device_settings.switchType[i] == ZCL_SWITCH_TYPE_MOMENTARY) {
-                        cmd_onoff = ZCL_SWITCH_ACTION_ON_OFF;
-                        switch(device_settings.switchActions[i]) {
-                            case ZCL_SWITCH_ACTION_OFF_ON:
-                                cmd_onoff = ZCL_CMD_ONOFF_OFF;
-                                break;
-                            case ZCL_SWITCH_ACTION_ON_OFF:
-                                cmd_onoff = ZCL_CMD_ONOFF_ON;
-                                break;
-                            case ZCL_SWITCH_ACTION_TOGGLE:
-                                cmd_onoff = ZCL_CMD_ONOFF_TOGGLE;
-                                break;
-                            default:
-                                break;
-                        }
-                        app_cmdOnOff(i+1, cmd_onoff);
-                    }
-                }
-            }
-        }
-    }
-
-    if (button->released && clock_time_exceed(button->pressed_time, TIMEOUT_TICK_500MS)) {
-        APP_DEBUG(DEBUG_BUTTON_EN, "Toggle. Button %d pressed %d times\r\n", i+1, button->counter);
-        if (button->counter == BATTERY_COUNTER) {
-            buttonFindBindFlag = true;
-            light_blink_stop();
-            light_blink_start(1, 2000, 1);
-            batteryCb(NULL);
-            if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                app_setPollRate(TIMEOUT_20SEC, 5);
-            }
-            if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-            timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-        } else if (button->counter == RESET_DEVICE_COUNTER) {
-            zb_resetDevice();
-        } else if (button->counter >= FR_COUNTER_MAX) {
-            APP_DEBUG(DEBUG_BUTTON_EN, "Reset Factory is ready from toggle\r\n");
-            g_appCtx.not_sleep = true;
-            factory_reset = true;
-            light_blink_stop();
-            light_on();
-            if (timerFactoryResetEvt) {
-                TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-            }
-            timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-#if UART_PRINTF_MODE && DEBUG_BUTTON_EN
-        } else if (button->counter == 3) {
-            aps_binding_entry_t *bind_tbl = bindTblEntryGet();
-            for (uint8_t j = 0; j < APS_BINDING_TABLE_NUM; j++) {
-                if (bind_tbl->used) {
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Table num: %d used\r\n", j);
-                    APP_DEBUG(DEBUG_BUTTON_EN, "    srcEp:      %d\r\n", bind_tbl->srcEp);
-                    APP_DEBUG(DEBUG_BUTTON_EN, "    dstEp:      %d\r\n", bind_tbl->dstExtAddrInfo.dstEp);
-                    APP_DEBUG(DEBUG_BUTTON_EN, "    clusterId:  0x%04x\r\n", bind_tbl->clusterId);
-                    if (bind_tbl->dstAddrMode == APS_LONG_DSTADDR_WITHEP) {
-                        APP_DEBUG(DEBUG_LEVEL_EN, "    dst_ieee:   0x%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
-                                bind_tbl->dstExtAddrInfo.extAddr[0], bind_tbl->dstExtAddrInfo.extAddr[1],
-                                bind_tbl->dstExtAddrInfo.extAddr[2], bind_tbl->dstExtAddrInfo.extAddr[3],
-                                bind_tbl->dstExtAddrInfo.extAddr[4], bind_tbl->dstExtAddrInfo.extAddr[5],
-                                bind_tbl->dstExtAddrInfo.extAddr[6], bind_tbl->dstExtAddrInfo.extAddr[7]);
-                    } else {
-                        APP_DEBUG(DEBUG_LEVEL_EN, "    shortAddr:   0x%04x\r\n", bind_tbl->groupAddr);
-                    }
-                    APP_DEBUG(DEBUG_LEVEL_EN, "\r\n\n");
-                } else {
-                    APP_DEBUG(DEBUG_BUTTON_EN, "Table num: %d not used\r\n\n", j);
-                }
-                bind_tbl++;
-            }
-#endif
-        }
-
-        if (!repeat_cmd_num) clearSleepTimer();
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->hold = HOLD_NOT_PRESENT;
-    } else if (button->pressed && button->counter == 1 && button->hold == HOLD_PRESENT) {
-        button->hold = HOLD_FIX;
-        button->counter = 0;
-        button->pressed = false;
-        if (!repeat_cmd_num) clearSleepTimer();
-    }
-}
-
-static void coverShortPress(uint8_t index) {
-    app_button_t *button = &app_button[index];
-    uint8_t endpoint = index + 1;
-    uint8_t mode = device_settings.switchType[index];
-
-    switch (mode) {
-        case ZCL_CUSTOM_SWITCH_TYPE_COVER:
-            app_cover_send(endpoint, button->dir_up ? ZCL_CMD_DOWN_CLOSE : ZCL_CMD_UP_OPEN, 0);
+        case KEY_SCENE: app_scene_send(ep); break;
+        case KEY_COVER: app_cover_send(ep, cmd.value, cmd.position); break;
+        case KEY_COVER_ALTERNATE:
+            app_cover_send(ep, button->dir_up ? ZCL_CMD_DOWN_CLOSE : ZCL_CMD_UP_OPEN, 0);
             button->dir_up = !button->dir_up;
             break;
-        case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN:
-            app_cover_send(endpoint, ZCL_CMD_UP_OPEN, 0);
+        case KEY_REPORT: {
+            zcl_msInputAttr_t *attrs = zcl_msInputAttrsGet();
+            attrs[cmd.index].value = cmd.value;
+            app_forcedReport(ep, ZCL_CLUSTER_GEN_MULTISTATE_INPUT_BASIC, ZCL_MULTISTATE_INPUT_ATTRID_PRESENT_VALUE);
             break;
-        case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE:
-            app_cover_send(endpoint, ZCL_CMD_DOWN_CLOSE, 0);
-            break;
-        case ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP:
-            app_cover_send(endpoint, ZCL_CMD_STOP, 0);
-            break;
-        case ZCL_CUSTOM_SWITCH_TYPE_COVER_POSITION:
-            app_cover_send(endpoint, ZCL_CMD_GO_TO_LIFT_PERCENTAGE,
-                           ZCL_COVER_POSITION_MAX - g_zcl_onOffCfgAttrs[index].coverPosition);
-            break;
+        }
+        case KEY_LEVEL_MOVE: app_move_to_level(ep, cmd.value); break;
+        case KEY_LEVEL_STEP: app_step_level(ep, cmd.value); break;
+        case KEY_LEVEL_STOP: app_stop_level(ep); break;
+        case KEY_COLOR_MOVE: app_color_move_to_temp(ep, cmd.value); break;
+        case KEY_COLOR_STEP: app_color_step_temp(ep, cmd.value); break;
+        case KEY_COLOR_STOP: app_color_stop_step(ep); break;
     }
 }
 
-static void coverHold(uint8_t index) {
-    app_button_t *button = &app_button[index];
-    uint8_t mode = device_settings.switchType[index];
-    if (buttonFindBindFlag) {
-        buttonFindBindFlag = false;
-        light_blink_start(1, 500, 100);
-        if (timerButtonFindBindEvt) {
-            TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-        }
-        app_findBindStart(index);
-    } else if (factory_reset) {
-        if (timerFactoryResetEvt) {
-            TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-        }
-        button_factory_reset_start();
-    } else if (button->counter == 1 && zb_isDeviceJoinedNwk() &&
-               (mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN || mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE)) {
-        app_cover_send(index + 1, mode == ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN ? ZCL_CMD_UP_OPEN : ZCL_CMD_DOWN_CLOSE, 0);
-        button->coverJog = true;
-    } else if (button->counter > 1) {
-        // A held last press still counts towards wake-up, pairing, or reboot.
-        return;
-    }
+bool button_command_pending(void) {
+    return pendingExpiryEvt != NULL;
+}
 
-    button->hold = HOLD_FIX;
-    button->pressed = false;
+void button_cancel_command(void) {
+    if (pendingExpiryEvt) {
+        TL_ZB_TIMER_CANCEL(&pendingExpiryEvt);
+        pendingExpiryEvt = NULL;
+    }
+}
+
+static int32_t expireCommandCb(void *args) {
+    pendingExpiryEvt = NULL;
+    return -1;
+}
+
+static void buttonCommand(uint8_t index, key_action_t action, uint8_t value) {
+    key_command_t cmd = {action, index, value, 0};
+    if (action == KEY_COVER && value == ZCL_CMD_GO_TO_LIFT_PERCENTAGE) {
+        cmd.position = ZCL_COVER_POSITION_MAX - g_zcl_onOffCfgAttrs[index].coverPosition;
+    }
+    bool recovering = button_command_pending();
+    button_cancel_command();
+    if (zb_isDeviceJoinedNwk()) {
+        sendCommand(cmd);
+    } else if (!zb_isDeviceFactoryNew()) {
+        // A newer command (especially Stop on another endpoint) supersedes a
+        // pending movement. Keep the expiry timer running during retention.
+        pendingCommand = cmd;
+        pendingExpiryEvt = TL_ZB_TIMER_SCHEDULE(expireCommandCb, NULL, TIMEOUT_3SEC);
+        if (!recovering) {
+            zb_rejoinSecModeSet(REJOIN_SECURITY);
+            zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+            app_setPollRate(TIMEOUT_20SEC, 1);
+        }
+    }
+}
+
+static void serviceClicks(uint8_t count) {
+    button_cancel_command();
+    if (count == BATTERY_COUNTER) {
+        buttonFindBindFlag = true;
+        light_blink_stop();
+        light_blink_start(1, 2000, 1);
+        batteryCb(NULL);
+        app_setPollRate(TIMEOUT_20SEC, 5);
+        if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
+        timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
+    } else if (count == RESET_DEVICE_COUNTER) {
+        zb_resetDevice();
+    } else if (count >= FR_COUNTER_MAX) {
+        g_appCtx.not_sleep = true;
+        factory_reset = true;
+        light_blink_stop();
+        light_on();
+        if (timerFactoryResetEvt) TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
+        timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
+    }
+}
+
+static void onOffAction(uint8_t i, bool release) {
+    uint8_t cmd;
+    switch (device_settings.switchActions[i]) {
+        case ZCL_SWITCH_ACTION_TOGGLE: cmd = ZCL_CMD_ONOFF_TOGGLE; break;
+        case ZCL_SWITCH_ACTION_ON_OFF: cmd = release ? ZCL_CMD_ONOFF_ON : ZCL_CMD_ONOFF_OFF; break;
+        default: cmd = release ? ZCL_CMD_ONOFF_OFF : ZCL_CMD_ONOFF_ON; break;
+    }
+    buttonCommand(i, KEY_ONOFF, cmd);
+}
+
+// The first click is immediate for direct controls. A second cover click
+// stops an already started movement. Do not send a second start on hold.
+static void pressAction(uint8_t i) {
+    app_button_t *button = &app_button[i];
+    uint8_t mode = button->mode;
+    if (button->counter == ACTION_DOUBLE && mode >= ZCL_CUSTOM_SWITCH_TYPE_COVER &&
+        mode < ZCL_CUSTOM_SWITCH_TYPE_MAXNUM && mode != ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP) {
+        buttonCommand(i, KEY_COVER, ZCL_CMD_STOP);
+    }
+    if (button->counter != ACTION_SINGLE) return;
+
+    switch (mode) {
+        case ZCL_SWITCH_TYPE_TOGGLE:
+        case ZCL_SWITCH_TYPE_MOMENTARY: onOffAction(i, false); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_SCENE: buttonCommand(i, KEY_SCENE, 0); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER: buttonCommand(i, KEY_COVER_ALTERNATE, 0); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN: buttonCommand(i, KEY_COVER, ZCL_CMD_UP_OPEN); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE: buttonCommand(i, KEY_COVER, ZCL_CMD_DOWN_CLOSE); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP: buttonCommand(i, KEY_COVER, ZCL_CMD_STOP); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_POSITION: buttonCommand(i, KEY_COVER, ZCL_CMD_GO_TO_LIFT_PERCENTAGE); break;
+    }
+}
+
+static void finishClicks(uint8_t i) {
+    app_button_t *button = &app_button[i];
+    uint8_t count = button->counter;
+    uint8_t mode = button->mode;
     button->counter = 0;
-    if (!repeat_cmd_num) {
-        clearSleepTimer();
+    if (count >= BATTERY_COUNTER) {
+        serviceClicks(count);
+    } else if (mode == ZCL_SWITCH_TYPE_MULTIFUNCTION) {
+        buttonCommand(i, KEY_REPORT, count);
+    } else if (count == ACTION_SINGLE) {
+        switch (mode) {
+            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE: buttonCommand(i, KEY_ONOFF, ZCL_CMD_ONOFF_TOGGLE); break;
+            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP: buttonCommand(i, KEY_ONOFF, ZCL_CMD_ONOFF_ON); break;
+            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN: buttonCommand(i, KEY_ONOFF, ZCL_CMD_ONOFF_OFF); break;
+            case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_UP: buttonCommand(i, KEY_COLOR_STEP, COLOR_MOVE_UP); break;
+            case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_DOWN: buttonCommand(i, KEY_COLOR_STEP, COLOR_MOVE_DOWN); break;
+        }
+    } else if (count == ACTION_DOUBLE) {
+        if (mode == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP) buttonCommand(i, KEY_LEVEL_STEP, LEVEL_MOVE_UP);
+        if (mode == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN) buttonCommand(i, KEY_LEVEL_STEP, LEVEL_MOVE_DOWN);
     }
+    if (!repeat_cmd_num) clearSleepTimer();
 }
 
-static void read_button_cover(uint8_t index) {
-    app_button_t *button = &app_button[index];
-    if (!drv_gpio_read(button->gpio)) {
-        if (button->debounce < DEBOUNCE_BUTTON) {
-            button->debounce++;
-            if (button->debounce == DEBOUNCE_BUTTON) {
-                if (!button->pressed) {
-                    if (!button->counter || clock_time_exceed(button->released_time, TIMEOUT_TICK_500MS)) {
-                        button->counter = 0;
-                    }
-                    button->counter++;
-                    button->pressed = true;
-                    button->released = false;
-                    button->hold_time = clock_time();
-                    g_appCtx.not_sleep = true;
-                    button_clear_sleep();
-                    light_blink_start(1, 30, 1);
-                }
-            }
-        } else if (button->pressed && !button->hold && clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
-            coverHold(index);
-        }
+static void holdAction(uint8_t i) {
+    app_button_t *button = &app_button[i];
+    uint8_t mode = button->mode;
+    button->hold = true;
+    button->counter = 0;
+    if (button->service && buttonFindBindFlag) {
+        buttonFindBindFlag = false;
+        if (timerButtonFindBindEvt) TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
+        app_findBindStart(i);
+        button->service = true;
+    } else if (button->service && factory_reset) {
+        if (timerFactoryResetEvt) TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
+        button_factory_reset_start();
+        button->service = true;
+    } else if (button->service) {
+        // The arming window expired while the key was pressed.
+    } else if (mode == ZCL_SWITCH_TYPE_MULTIFUNCTION) {
+        buttonCommand(i, KEY_REPORT, ACTION_HOLD);
+    } else if (mode >= ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE && mode <= ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN) {
+        if (mode == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE) button->dir_up = !button->dir_up;
+        bool up = mode == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE ? button->dir_up : mode == ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP;
+        buttonCommand(i, KEY_LEVEL_MOVE, up ? LEVEL_MOVE_UP : LEVEL_MOVE_DOWN);
+    } else if (mode >= ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE && mode <= ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_DOWN) {
+        if (mode == ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE) button->dir_up = !button->dir_up;
+        bool up = mode == ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE ? button->dir_up : mode == ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_UP;
+        buttonCommand(i, KEY_COLOR_MOVE, up ? COLOR_MOVE_UP : COLOR_MOVE_DOWN);
+    }
+    if (!repeat_cmd_num) clearSleepTimer();
+}
+
+static void releaseAction(uint8_t i) {
+    app_button_t *button = &app_button[i];
+    button->pressed = false;
+    button->released_time = clock_time();
+    g_appCtx.not_sleep = true;
+    if (button->service && !button->hold) {
+        button->service = false;
+        pressAction(i);
+    }
+    if (button->service) {
+        button->service = false;
+        button->hold = false;
+        button->counter = 0;
+        clearSleepTimer();
         return;
     }
+    if (button->mode == ZCL_SWITCH_TYPE_MOMENTARY && (button->counter == 1 || button->hold)) {
+        // A Toggle on release must never outlive a lost or expired press.
+        if (device_settings.switchActions[i] == ZCL_SWITCH_ACTION_TOGGLE && !button->momentarySent) {
+            if (button_command_pending() && pendingCommand.index == i) button_cancel_command();
+        } else {
+            onOffAction(i, true);
+        }
+    }
+    if (!button->hold) return;
 
-    if (button->debounce > 1) {
+    switch (button->mode) {
+        case ZCL_SWITCH_TYPE_MULTIFUNCTION: buttonCommand(i, KEY_REPORT, ACTION_RELEASE); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE:
+        case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP:
+        case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN: buttonCommand(i, KEY_LEVEL_STOP, 0); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE:
+        case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_UP:
+        case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_DOWN: buttonCommand(i, KEY_COLOR_STOP, 0); break;
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN:
+        case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE: buttonCommand(i, KEY_COVER, ZCL_CMD_STOP); break;
+    }
+    button->hold = false;
+    if (!repeat_cmd_num) clearSleepTimer();
+}
+
+static void readButton(uint8_t i) {
+    app_button_t *button = &app_button[i];
+    if (!button->pressed && button->counter && button->debounce == 1 &&
+        clock_time_exceed(button->released_time, TIMEOUT_TICK_250MS)) {
+        finishClicks(i);
+    }
+
+    if (!drv_gpio_read(button->gpio)) {
+        if (button->debounce < DEBOUNCE_BUTTON) button->debounce++;
+        if (button->debounce != DEBOUNCE_BUTTON) return;
+        if (!button->pressed) {
+            button->pressed = true;
+            button->momentarySent = false;
+            button->hold_time = clock_time();
+            if (!button->counter) button->mode = device_settings.switchType[i];
+            if (button->counter < 255) button->counter++;
+            g_appCtx.not_sleep = true;
+            button_clear_sleep();
+            light_blink_start(1, 30, 1);
+            // The hold following a completed service sequence must not move a motor.
+            button->service = buttonFindBindFlag || factory_reset;
+            if (!button->service) pressAction(i);
+        } else if (!button->hold && button->counter == 1 &&
+                   clock_time_exceed(button->hold_time, TIMEOUT_TICK_500MS)) {
+            holdAction(i);
+        }
+    } else if (button->debounce > 1) {
         button->debounce--;
-        if (button->debounce == 1) {
-            if (button->hold) {
-                if (button->coverJog && zb_isDeviceJoinedNwk()) {
-                    g_appCtx.not_sleep = true;
-                    app_cover_send(index + 1, ZCL_CMD_STOP, 0);
-                }
-                button->coverJog = false;
-                button->hold = HOLD_NOT_PRESENT;
-                if (!repeat_cmd_num) {
-                    clearSleepTimer();
-                }
-            } else if (button->pressed) {
-                button->pressed = false;
-                button->released = true;
-                button->released_time = clock_time();
-            }
-        }
-    } else if (button->released && clock_time_exceed(button->released_time, TIMEOUT_TICK_500MS)) {
-        switch (button->counter) {
-            case ACTION_SINGLE:
-            case ACTION_DOUBLE:
-                if (zb_isDeviceJoinedNwk()) {
-                    if (button->counter == ACTION_SINGLE) {
-                        coverShortPress(index);
-                    } else if (device_settings.switchType[index] != ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP) {
-                        app_cover_send(index + 1, ZCL_CMD_STOP, 0);
-                    }
-                } else if (!zb_isDeviceFactoryNew()) {
-                    zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
-                    app_setPollRate(TIMEOUT_20SEC, 5);
-                }
-                break;
-            case BATTERY_COUNTER:
-                buttonFindBindFlag = true;
-                light_blink_stop();
-                light_blink_start(1, 2000, 1);
-                batteryCb(NULL);
-                if (!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used) {
-                    app_setPollRate(TIMEOUT_20SEC, 5);
-                }
-                if (timerButtonFindBindEvt) {
-                    TL_ZB_TIMER_CANCEL(&timerButtonFindBindEvt);
-                }
-                timerButtonFindBindEvt = TL_ZB_TIMER_SCHEDULE(clearButtonFindBindFlagCb, NULL, TIMEOUT_3SEC);
-                break;
-            case RESET_DEVICE_COUNTER:
-                zb_resetDevice();
-                break;
-            default:
-                if (button->counter >= FR_COUNTER_MAX) {
-                    g_appCtx.not_sleep = true;
-                    factory_reset = true;
-                    light_blink_stop();
-                    light_on();
-                    if (timerFactoryResetEvt) {
-                        TL_ZB_TIMER_CANCEL(&timerFactoryResetEvt);
-                    }
-                    timerFactoryResetEvt = TL_ZB_TIMER_SCHEDULE(factoryResetCb, NULL, TIMEOUT_3SEC);
-                }
-                break;
-        }
-        button->counter = 0;
-        button->released = false;
-        if (!repeat_cmd_num) {
-            clearSleepTimer();
+        if (button->debounce == 1 && button->pressed) releaseAction(i);
+    }
+}
+
+void button_handler(void) {
+    for (uint8_t i = 0; i <= device_button_model; i++) readButton(i);
+
+    if (button_command_pending()) {
+        if (zb_isDeviceFactoryNew()) {
+            button_cancel_command();
+        } else if (zb_isDeviceJoinedNwk() && bdb_isIdle()) {
+            button_cancel_command();
+            sendCommand(pendingCommand);
+            if (!repeat_cmd_num) clearSleepTimer();
         }
     }
 }
 
-void button_handler() {
-
-    for (uint8_t i = 0; i < (device_button_model + 1); i++) {
-        switch(device_settings.switchType[i]) {
-            case ZCL_SWITCH_TYPE_TOGGLE:
-            case ZCL_SWITCH_TYPE_MOMENTARY:
-                read_button_toggle(i);
-                break;
-            case ZCL_SWITCH_TYPE_MULTIFUNCTION:
-                read_button_multifunction(i);
-                break;
-            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE:
-            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_UP:
-            case ZCL_CUSTOM_SWITCH_TYPE_LEVEL_MOVE_DOWN:
-                read_button_level(i);
-                break;
-            case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE:
-            case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_UP:
-            case ZCL_CUSTOM_SWITCH_TYPE_COLOR_TEMP_MOVE_DOWN:
-                read_button_color_temp(i);
-                break;
-            case ZCL_CUSTOM_SWITCH_TYPE_SCENE:
-                read_button_scene(i);
-                break;
-            case ZCL_CUSTOM_SWITCH_TYPE_COVER:
-            case ZCL_CUSTOM_SWITCH_TYPE_COVER_OPEN:
-            case ZCL_CUSTOM_SWITCH_TYPE_COVER_CLOSE:
-            case ZCL_CUSTOM_SWITCH_TYPE_COVER_STOP:
-            case ZCL_CUSTOM_SWITCH_TYPE_COVER_POSITION:
-                read_button_cover(i);
-                break;
-            default:
-                break;
-        }
+// The SDK arms wakeup on the opposite GPIO level. A press that arrived
+// between the last scan and arming must be handled before going to sleep.
+bool button_pin_changed(void) {
+    for (uint8_t i = 0; i <= device_button_model; i++) {
+        if ((!drv_gpio_read(app_button[i].gpio)) != app_button[i].pressed) return true;
     }
+    return false;
 }
 
-uint8_t button_idle() {
+bool button_idle(void) {
     app_button_t *button = NULL;
     for (uint8_t i = 0; i < (device_button_model + 1); i++) {
         button = &app_button[i];
         if ((button->debounce != 1 && button->debounce != DEBOUNCE_BUTTON) ||
-                button->pressed || button->counter || factory_reset || buttonFindBindFlag) {
+                (button->pressed && !button->hold) || button->counter || factory_reset || buttonFindBindFlag) {
             return true;
         }
     }
@@ -944,7 +394,9 @@ void button_clear_sleep() {
     if (timerClearSleepEvt) TL_ZB_TIMER_CANCEL(&timerClearSleepEvt);
 }
 
-void button_init() {
+void button_init(void) {
+    button_cancel_command();
+    memset(app_button, 0, sizeof(app_button));
     app_button[0].gpio = BUTTON1_GPIO;
     if (device_button_model == DEVICE_BUTTON_2) {
         app_button[1].gpio = BUTTON3_GPIO;
@@ -960,32 +412,13 @@ void button_init() {
     } else {
         app_button[3].gpio = BUTTON4_GPIO;
     }
-    app_button_t *button = NULL;
     for (uint8_t i = 0; i < DEVICE_BUTTON_MAX; i++) {
-        button = &app_button[i];
-        button->debounce = 1;
-        button->hold = false;
-        button->counter = 0;
-        button->pressed = false;
-        button->released = false;
-        button->dir_up = false;
-        button->coverJog = false;
-        button->pressed_time = clock_time();
+        app_button[i].debounce = 1;
     }
 }
 
-//void clearButtonSleepTimer() {
-//    if (timerClearSleepEvt) {
-//        TL_ZB_TIMER_CANCEL(&timerClearSleepEvt);
-//    }
-//    timerClearSleepEvt = TL_ZB_TIMER_SCHEDULE(clearSleepCb, NULL, TIMEOUT_100MS);
-//}
-
-void clearButtonSleepTimer() {
-
-    if ((!g_appCtx.timerSetPollRateEvt || !g_appCtx.timerSetPollRateEvt->used ||  g_appCtx.timerSetPollRateEvt->isBusy) &&
-            !g_appCtx.ota && !buttonFindBindFlag) {
+void clearButtonSleepTimer(void) {
+    if (!g_appCtx.timerSetPollRateEvt && !g_appCtx.ota && !buttonFindBindFlag && !factory_reset) {
         g_appCtx.not_sleep = false;
     }
 }
-

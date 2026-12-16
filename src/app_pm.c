@@ -1,11 +1,5 @@
 #include "app_main.h"
 
-#define DEBUG_PM_LOCAL_EN 1 // DEBUG_PM_EN
-
-#if UART_PRINTF_MODE
-static uint32_t time_point = 0;
-#endif
-
 #if PM_ENABLE
 /**
  *  @brief Definition for wakeup source and level for PM
@@ -113,83 +107,54 @@ static void app_drv_pm_lowPowerEnter(void) {
 }
 #endif
 
-void app_lowPowerEnter() {
+// Keep the parent's child entry alive independently of battery reporting.
+// Open a brief SDK polling window. Do not shorten OTA or user polling.
+int32_t check_sleepCb(void *args) {
+    if (zb_isDeviceJoinedNwk() && !g_appCtx.ota && !g_appCtx.timerSetPollRateEvt &&
+        !findbind->timerClearFindBindFlagEvt && bdb_isIdle()) {
+        app_setPollRate(TIMEOUT_3SEC, 1);
+    }
+    return 0;
+}
 
-//    printf("app_lowPowerEnter(). g_appCtx.not_sleep: %d\r\n", g_appCtx.not_sleep);
-
-    uint32_t durationMs = 0;
-
+void app_lowPowerEnter(void) {
     app_wakeupPinLevelChange();
+    if (button_pin_changed()) return;
 
-    if (g_appCtx.not_sleep || findbind->timerClearFindBindFlagEvt) {
-        /* SDK deep sleep with SRAM retention */
+    if (g_appCtx.not_sleep || g_appCtx.ota || g_appCtx.timerSetPollRateEvt ||
+        findbind->timerClearFindBindFlagEvt || repeat_cmd_num || button_command_pending()) {
+        // Keep SDK timers running until the outstanding commands finish.
 #if DEBUG_PM_EN
         app_drv_pm_lowPowerEnter();
 #else
-#if UART_PRINTF_MODE
-        if (clock_time_exceed(time_point, TIMEOUT_TICK_1SEC)) {
-            APP_DEBUG(UART_PRINTF_MODE, ".");
-            time_point = clock_time();
-        }
-#endif
         drv_pm_lowPowerEnter();
 #endif
-    } else /*if (zb_isDeviceJoinedNwk())*/{
-        /* app deep sleep with SRAM retention */
-        if (tl_stackBusy() || !zb_isTaskDone()) {
-            APP_DEBUG(DEBUG_PM_EN, "Stack or Task busy. Return from deep sleep start\r\n");
-            return;
-        }
-
-        app_reset_repeat_cmd();
-        app_timerRepeatCmdNumClearStop();
-        button_clear_sleep();
-
-        apsCleanToStopSecondClock();
-
-        uint32_t r = drv_disable_irq();
-        rf_paShutDown();
-
-        durationMs = g_appCtx.timerBatteryEvt->timeout /*TIME_LONG_DEEP_SLEEP * 1000*/;
-
-        APP_DEBUG(DEBUG_PM_LOCAL_EN, "Long deep sleep start with time: %d sec\r\n", durationMs / 1000);
-
-        drv_pm_longSleep(PM_SLEEP_MODE_DEEP_WITH_RETENTION, PM_WAKEUP_SRC_PAD | PM_WAKEUP_SRC_TIMER, durationMs);
-
-        drv_restore_irq(r);
-
+        return;
     }
+
+    if (tl_stackBusy() || !zb_isTaskDone()) {
+        return;
+    }
+
+    app_timerRepeatCmdNumClearStop();
+    button_clear_sleep();
+    apsCleanToStopSecondClock();
+
+    uint32_t r = drv_disable_irq();
+    uint32_t durationMs = APP_PARENT_POLL_INTERVAL_MS;
+    if (g_appCtx.timerCheckSleepEvt && g_appCtx.timerCheckSleepEvt->timeout < durationMs) {
+        durationMs = g_appCtx.timerCheckSleepEvt->timeout;
+    }
+    if (g_appCtx.timerBatteryEvt && g_appCtx.timerBatteryEvt->timeout < durationMs) {
+        durationMs = g_appCtx.timerBatteryEvt->timeout;
+    }
+
+    if (durationMs) {
+        rf_paShutDown();
+        drv_pm_longSleep(PM_SLEEP_MODE_DEEP_WITH_RETENTION,
+                         PM_WAKEUP_SRC_PAD | PM_WAKEUP_SRC_TIMER, durationMs);
+    }
+    drv_restore_irq(r);
 }
 
 #endif
-
-
-//int32_t check_sleepCb(void *args) {
-//
-//    if (zb_getLocalShortAddr() < 0xFFF8) {
-//
-//        if (g_appCtx.ota) {
-//            printf("check_sleepCb - OTA\r\n");
-//            g_appCtx.timerCheckSleepEvt = NULL;
-//            return -1;
-//        }
-//
-//        printf("check_sleepCb - reset\r\n");
-//        sleep_ms(250);
-//
-//        zb_resetDevice();
-//        return -1;
-//    }
-//
-////    if (zb_isDeviceJoinedNwk()) {
-////
-////        printf("check_sleepCb - reset\r\n");
-////        sleep_ms(250);
-////
-////        zb_resetDevice();
-////        return -1;
-////    }
-//
-//    printf("check_sleepCb - no joined\r\n");
-//    return 0;
-//}

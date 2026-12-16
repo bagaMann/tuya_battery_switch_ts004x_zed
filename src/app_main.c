@@ -96,8 +96,9 @@ bdb_commissionSetting_t g_bdbCommissionSetting = {
 static void afApsAckCb(void *args) {
 
     apsdeDataConf_t *pApsDataCnf = (apsdeDataConf_t *)args;
-    if (pApsDataCnf->clusterId == ZCL_CLUSTER_CLOSURES_WINDOW_COVERING) {
-        app_cover_confirm(pApsDataCnf);
+    if (pApsDataCnf->clusterId == ZCL_CLUSTER_CLOSURES_WINDOW_COVERING ||
+        pApsDataCnf->clusterId == ZCL_CLUSTER_GEN_ON_OFF) {
+        app_bound_confirm(pApsDataCnf);
         if (repeat_cmd_num == 0) clearButtonSleepTimer();
         return;
     }
@@ -127,9 +128,6 @@ static void afApsAckCb(void *args) {
         if (pApsDataCnf->status != APS_STATUS_SUCCESS) {
             if (pApsDataCnf->dstAddrMode != APS_SHORT_GROUPADDR_NOEP) {
                 switch(pApsDataCnf->clusterId) {
-                    case ZCL_CLUSTER_GEN_ON_OFF:
-                        app_repeatCmdOnOff(r_cmd);
-                        break;
                     case ZCL_CLUSTER_GEN_LEVEL_CONTROL:
                         app_repeatCmdLevel(r_cmd);
                         break;
@@ -225,6 +223,9 @@ void user_app_init(void)
     ota_init(OTA_TYPE_CLIENT, (af_simple_descriptor_t *)&app_ep1Desc, &app_otaInfo, &app_otaCb);
 #endif
 
+#if PM_ENABLE
+    g_appCtx.timerCheckSleepEvt = TL_ZB_TIMER_SCHEDULE(check_sleepCb, NULL, APP_PARENT_POLL_INTERVAL_MS);
+#endif
     batteryCb(NULL);
 
 #if DEBUG_BATTERY_EN

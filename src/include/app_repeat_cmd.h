@@ -19,15 +19,17 @@ typedef struct {
     colorCtrlStopCmd_t    stopMoveStep;
     colorCtrlStepCTCmd_t  stepColorTemp;
     recallScene_t   recallScene;
-    uint8_t         coverApsCounter;
+    uint8_t         apsCounter;
     uint8_t         coverPosition;
-    uint8_t         coverNextEp;
-    uint8_t         coverNextCmd;
-    uint8_t         coverNextPosition;
-    bool            coverRetried;
+    bool            submitPending;
+    bool            retried;
 } repeat_cmd_t;
 
 extern uint8_t repeat_cmd_num;
+
+void app_send_bound(uint8_t ep, uint16_t cluster, uint8_t cmd, uint8_t position);
+void app_bound_confirm(apsdeDataConf_t *confirm);
+repeat_cmd_t *app_repeat_entry(uint8_t i);
 
 repeat_cmd_t *app_add_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t addrMode, tl_zb_addr_t addr, uint8_t cmdId, void *args);
 void app_del_repeat_cmd(uint16_t clId, uint8_t srcEp, uint8_t dstEp, uint8_t addrMode, tl_zb_addr_t addr);

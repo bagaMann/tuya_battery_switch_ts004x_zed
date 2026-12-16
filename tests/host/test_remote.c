@@ -7,6 +7,8 @@
 #include "app_pm.c"
 
 static void init(void) {
+    memset(lastDirect, 0, sizeof(lastDirect));
+    flashes = 0;
     memset(timers, 0, sizeof(timers));
     memset(bindings, 0, sizeof(bindings));
     memset(&g_appCtx, 0, sizeof(g_appCtx));
@@ -155,6 +157,39 @@ static void test_aps(void) {
     puts("PASS APS: lost ACK, rejected frame, stale ACK, Stop, group, coordinator last");
 }
 
+static void test_idle_delivery(void) {
+    init(); us=7200000000ULL;
+    run(1,10);
+    assert(count==1 && tx[0].len==2 && !tx[0].cmd);
+    app_bound_confirm(&tx[0].ack);
+    assert(count==2 && tx[1].cmd==2 && !tx[1].len);
+    app_bound_confirm(&tx[0].ack);
+    assert(repeat_cmd_num==1);
+    tx[1].ack.status=APS_STATUS_NO_ACK;
+    app_bound_confirm(&tx[1].ack);
+    run(0,500); assert(count==2 && !repeat_cmd_num && flashes==2);
+    run(1,10); assert(count==3 && tx[2].cmd==2);
+    init(); us=7200000000ULL; run(1,10); run(0,230);
+    assert(count==2 && tx[1].cmd==2);
+    app_bound_confirm(&tx[0].ack); assert(count==2 && repeat_cmd_num==1);
+    init(); us=7200000000ULL; run(3,10); run(0,10); run(5,10); run(0,300);
+    assert(count==2 && tx[0].len==2 && tx[1].cmd==ZCL_CMD_STOP);
+    app_bound_confirm(&tx[0].ack); assert(count==2);
+    init(); run(1,10);
+    tx[0].ack.status=APS_STATUS_SHORT_ADDR_REQUESTING;
+    app_bound_confirm(&tx[0].ack); run(0,350);
+    assert(count==2 && tx[1].cmd==2);
+    tx[1].ack.status=APS_STATUS_NO_SHORT_ADDRESS;
+    app_bound_confirm(&tx[1].ack); run(0,350);
+    assert(count==2 && !repeat_cmd_num && flashes==3);
+    init(); us=7200000000ULL; run(1,10); joined=false; run(0,350);
+    assert(rejoins==1 && count==1);
+    joined=true; run(0,100); assert(count==2 && tx[1].cmd==2);
+    init(); us=7200000000ULL; run(1,10); joined=false; run(0,3200);
+    joined=true; run(0,100); assert(count==1 && flashes==3 && !repeat_cmd_num);
+    puts("PASS idle: probe ACK/timeout, late ACK, priority Stop, address resolution, LED");
+}
+
 static void test_sleep(void) {
     init();
     ev_timer_event_t battery={.timeout=TIMEOUT_4HOUR}, parent={.timeout=TIMEOUT_30MIN};
@@ -179,6 +214,7 @@ int main(void) {
     test_gestures();
     test_rejoin();
     test_aps();
+    test_idle_delivery();
     test_sleep();
     return 0;
 }

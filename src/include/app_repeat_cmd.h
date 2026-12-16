@@ -21,6 +21,10 @@ typedef struct {
     recallScene_t   recallScene;
     uint8_t         apsCounter;
     uint8_t         coverPosition;
+    uint8_t         waitTicks;
+    uint8_t         recoveryTicks;
+    bool            probing;
+    bool            coordinator;
     bool            submitPending;
     bool            retried;
 } repeat_cmd_t;

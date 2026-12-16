@@ -24,7 +24,7 @@ enum { ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF, ZCL_CMD_LEVEL_MOVE_TO_LEVEL, ZCL
        ZCL_CMD_LEVEL_MOVE, ZCL_CMD_LEVEL_STOP, ZCL_CMD_LEVEL_STEP };
 enum { ZCL_CMD_LIGHT_COLOR_CONTROL_MOVE_TO_COLOR_TEMPERATURE, ZCL_CMD_LIGHT_COLOR_CONTROL_STOP_MOVE_STEP,
        ZCL_CMD_LIGHT_COLOR_CONTROL_STEP_COLOR_TEMPERATURE };
-enum { SUCCESS = 0, NO_TIMER_AVAIL = 1, TRUE = 1, APS_STATUS_SUCCESS = 0, APS_STATUS_NO_ACK = 0xa7,
+enum { FALSE = 0, ZCL_CMD_READ = 0, APS_STATUS_NO_SHORT_ADDRESS = 0xa9, APS_STATUS_SHORT_ADDR_REQUESTING = 0xb2, SUCCESS = 0, NO_TIMER_AVAIL = 1, TRUE = 1, APS_STATUS_SUCCESS = 0, APS_STATUS_NO_ACK = 0xa7,
        APS_LONG_DSTADDR_WITHEP = 3, APS_SHORT_GROUPADDR_NOEP = 1, APS_TX_OPT_ACK_TX = 4,
        HA_PROFILE_ID = 260, APS_GROUP_TABLE_NUM = 8, APS_BINDING_TABLE_NUM = 48,
        ZCL_STA_SUCCESS = 0, ZCL_FRAME_CLIENT_SERVER_DIR = 0, REJOIN_SECURITY = 1 };
@@ -71,9 +71,10 @@ static int cancel(ev_timer_event_t **t) {
 #define TL_ZB_TIMER_SCHEDULE(cb,arg,ms) schedule(cb,ms)
 #define TL_ZB_TIMER_CANCEL(t) cancel(t)
 static uint64_t us;
+#define ev_rtc_secondsGet() ((uint32_t)(us / 1000000))
 static uint32_t clock_time(void) { return us * 16; }
 static bool clock_time_exceed(uint32_t ref, uint32_t span) { return clock_time() - ref > span * 16; }
-static struct { ev_timer_event_t *timerSetPollRateEvt, *timerBatteryEvt, *timerCheckSleepEvt;
+static struct { ev_timer_event_t *timerSetPollRateEvt, *timerBatteryEvt, *timerCheckSleepEvt, *timerLedEvt;
                 bool ota, not_sleep, net_steer_start; } g_appCtx;
 static struct { uint8_t switchActions[6], switchType[6]; } device_settings;
 static struct { uint8_t coverPosition; } g_zcl_onOffCfgAttrs[6];
@@ -93,7 +94,7 @@ static uint32_t sleepDuration, pollWindow;
 #define app_findBindStart(i) (++findBinds)
 #define light_on() ((void)0)
 #define light_blink_stop() ((void)0)
-#define light_blink_start(a,b,c) do { if ((b)==30) leds++; } while(0)
+#define light_blink_start(a,b,c) do { if ((b)==30) leds++; else if ((b)==80) flashes=(a); } while(0)
 #define zb_resetDevice() (++reboots)
 #define zb_factoryReset() (++resets)
 #define batteryCb(arg) (++reports)
@@ -117,11 +118,13 @@ enum { COLOR_MOVE_UP = 0, COLOR_MOVE_DOWN = 1, LEVEL_MOVE_UP = 0, LEVEL_MOVE_DOW
 #define aps_group_search(gr,ep) (groupMember && (gr)==77)
 #define bindTblEntryGet() bindings
 static int count, rejected, sequence;
+static int flashes;
 static struct { apsdeDataConf_t ack; uint8_t cmd, len, position; uint32_t at; } tx[32];
 #define ZCL_SEQ_NUM sequence++
 static status_t zcl_sendCmdWithApsCounter(uint8_t ep, epInfo_t *dst, uint16_t cluster, uint8_t cmd,
         int specific, int direction, int disableDefault, int manuf, int seq, uint8_t len,
         uint8_t *payload, uint8_t *counter) {
+    if (!specific) assert(cmd==ZCL_CMD_READ && len==2 && !payload[0] && !payload[1]);
     assert(count < 32 && joined && dst->profileId == HA_PROFILE_ID);
     assert(dst->txOptions == (dst->dstAddrMode == APS_LONG_DSTADDR_WITHEP ? APS_TX_OPT_ACK_TX : 0));
     if (rejected) { rejected--; return 0x89; }

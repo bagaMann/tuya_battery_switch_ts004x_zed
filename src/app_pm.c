@@ -121,7 +121,7 @@ void app_lowPowerEnter(void) {
     app_wakeupPinLevelChange();
     if (button_pin_changed()) return;
 
-    if (g_appCtx.not_sleep || g_appCtx.ota || g_appCtx.timerSetPollRateEvt ||
+    if (g_appCtx.not_sleep || g_appCtx.ota || g_appCtx.timerLedEvt || g_appCtx.timerSetPollRateEvt ||
         findbind->timerClearFindBindFlagEvt || repeat_cmd_num || button_command_pending()) {
         // Keep SDK timers running until the outstanding commands finish.
 #if DEBUG_PM_EN

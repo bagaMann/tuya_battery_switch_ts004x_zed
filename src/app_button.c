@@ -148,6 +148,7 @@ void button_cancel_command(void) {
 
 static int32_t expireCommandCb(void *args) {
     pendingExpiryEvt = NULL;
+    if (!g_appCtx.ota) light_blink_start(3, 80, 140);
     return -1;
 }
 
